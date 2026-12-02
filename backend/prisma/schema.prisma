@@ -1,0 +1,251 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum CampaignStatus {
+  FUNDING
+  ACTIVE
+  FAILED
+  COMPLETED
+}
+
+enum MilestoneStatus {
+  PENDING
+  SUBMITTED
+  APPROVED
+  REJECTED
+}
+
+model Campaign {
+  id                String  @id @default(cuid())
+  chainId           BigInt
+  contractAddress   String  @db.VarChar(42)
+  onChainCampaignId Decimal @db.Decimal(78, 0)
+
+  creatorAddress String @db.VarChar(42)
+  title          String @db.VarChar(200)
+  description    String @db.Text
+
+  fundingGoalWei        Decimal @db.Decimal(78, 0)
+  totalRaisedWei        Decimal @default(0) @db.Decimal(78, 0)
+  totalReleasedWei      Decimal @default(0) @db.Decimal(78, 0)
+  totalRefundClaimedWei Decimal @default(0) @db.Decimal(78, 0)
+
+  contributorCount Decimal @default(0) @db.Decimal(78, 0)
+  refundClaimCount Decimal @default(0) @db.Decimal(78, 0)
+
+  fundingDeadline  BigInt
+  currentMilestone Int            @default(0)
+  status           CampaignStatus @default(FUNDING)
+  existsOnChain    Boolean        @default(true)
+
+  createdBlock     BigInt?
+  createdOnChainAt DateTime? @db.Timestamptz(3)
+  lastSyncedAt     DateTime?
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  milestones    Milestone[]
+  contributors  CampaignContributor[]
+  contributions Contribution[]
+  refundClaims  RefundClaim[]
+  fundReleases  FundRelease[]
+
+  @@unique([chainId, contractAddress, onChainCampaignId])
+  @@index([creatorAddress])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model Milestone {
+  id           String @id @default(cuid())
+  campaignId   String
+  onChainIndex Int
+
+  description  String  @db.Text
+  evidence     String? @db.Text
+  shareBps     Int
+  deadline     BigInt
+  votingEndsAt BigInt  @default(0)
+
+  status            MilestoneStatus @default(PENDING)
+  votesForWei       Decimal         @default(0) @db.Decimal(78, 0)
+  votesAgainstWei   Decimal         @default(0) @db.Decimal(78, 0)
+  fundsAllocatedWei Decimal         @default(0) @db.Decimal(78, 0)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  campaign        Campaign         @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  votes           Vote[]
+  evidenceRecords EvidenceRecord[]
+  fundRelease     FundRelease?
+
+  @@unique([campaignId, onChainIndex])
+  @@index([status])
+}
+
+model CampaignContributor {
+  id            String @id @default(cuid())
+  campaignId    String
+  walletAddress String @db.VarChar(42)
+
+  totalContributedWei Decimal  @default(0) @db.Decimal(78, 0)
+  contributionCount   Int      @default(0)
+  firstContributionAt DateTime @db.Timestamptz(3)
+  lastContributionAt  DateTime @db.Timestamptz(3)
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, walletAddress])
+  @@index([walletAddress])
+}
+
+model Contribution {
+  id           String @id @default(cuid())
+  campaignId   String
+  chainEventId String @unique
+
+  contributorAddress String   @db.VarChar(42)
+  amountWei          Decimal  @db.Decimal(78, 0)
+  occurredAt         DateTime @db.Timestamptz(3)
+
+  campaign   Campaign   @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  chainEvent ChainEvent @relation(fields: [chainEventId], references: [id], onDelete: Cascade)
+
+  @@index([campaignId, contributorAddress])
+  @@index([occurredAt])
+}
+
+model Vote {
+  id           String @id @default(cuid())
+  milestoneId  String
+  chainEventId String @unique
+
+  voterAddress   String   @db.VarChar(42)
+  approve        Boolean
+  votingPowerWei Decimal  @db.Decimal(78, 0)
+  occurredAt     DateTime @db.Timestamptz(3)
+
+  milestone  Milestone  @relation(fields: [milestoneId], references: [id], onDelete: Cascade)
+  chainEvent ChainEvent @relation(fields: [chainEventId], references: [id], onDelete: Cascade)
+
+  @@unique([milestoneId, voterAddress])
+  @@index([voterAddress])
+}
+
+model RefundClaim {
+  id           String @id @default(cuid())
+  campaignId   String
+  chainEventId String @unique
+
+  claimantAddress String   @db.VarChar(42)
+  amountWei       Decimal  @db.Decimal(78, 0)
+  occurredAt      DateTime @db.Timestamptz(3)
+
+  campaign   Campaign   @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  chainEvent ChainEvent @relation(fields: [chainEventId], references: [id], onDelete: Cascade)
+
+  @@index([campaignId, claimantAddress])
+}
+
+model FundRelease {
+  id           String  @id @default(cuid())
+  campaignId   String
+  milestoneId  String? @unique
+  chainEventId String  @unique
+
+  recipientAddress String   @db.VarChar(42)
+  amountWei        Decimal  @db.Decimal(78, 0)
+  occurredAt       DateTime @db.Timestamptz(3)
+
+  campaign   Campaign   @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  milestone  Milestone? @relation(fields: [milestoneId], references: [id], onDelete: SetNull)
+  chainEvent ChainEvent @relation(fields: [chainEventId], references: [id], onDelete: Cascade)
+
+  @@index([campaignId])
+}
+
+model ChainEvent {
+  id String @id @default(cuid())
+
+  chainId         BigInt
+  contractAddress String @db.VarChar(42)
+
+  transactionHash String @db.VarChar(66)
+  logIndex        Int
+  blockNumber     BigInt
+  blockHash       String @db.VarChar(66)
+
+  eventName      String   @db.VarChar(80)
+  args           Json
+  blockTimestamp DateTime @db.Timestamptz(3)
+
+  canonical       Boolean   @default(true)
+  projectedAt     DateTime? @db.Timestamptz(3)
+  projectionError String?   @db.Text
+  createdAt       DateTime  @default(now()) @db.Timestamptz(3)
+
+  contribution   Contribution?
+  vote           Vote?
+  refundClaim    RefundClaim?
+  fundRelease    FundRelease?
+  evidenceRecord EvidenceRecord?
+
+  @@unique([chainId, transactionHash, logIndex, blockHash])
+  @@index([chainId, contractAddress, blockNumber])
+  @@index([eventName])
+}
+
+model IndexerState {
+  id              String @id @default(cuid())
+  chainId         BigInt
+  contractAddress String @db.VarChar(42)
+
+  lastProcessedBlock BigInt
+  lastProcessedHash  String? @db.VarChar(66)
+
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@unique([chainId, contractAddress])
+}
+
+model IndexerCheckpoint {
+  id              String @id @default(cuid())
+  chainId         BigInt
+  contractAddress String @db.VarChar(42)
+
+  blockNumber BigInt
+  blockHash   String @db.VarChar(66)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([chainId, contractAddress, blockNumber, blockHash])
+}
+
+model EvidenceRecord {
+  id           String  @id @default(cuid())
+  milestoneId  String
+  chainEventId String? @unique
+
+  submittedByAddress String  @db.VarChar(42)
+  reference          String  @db.Text
+  contentHash        String? @db.VarChar(128)
+
+  fileName  String?
+  mimeType  String?
+  sizeBytes BigInt?
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  milestone  Milestone   @relation(fields: [milestoneId], references: [id], onDelete: Cascade)
+  chainEvent ChainEvent? @relation(fields: [chainEventId], references: [id], onDelete: Cascade)
+
+  @@index([milestoneId])
+}
