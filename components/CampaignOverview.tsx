@@ -1,6 +1,9 @@
+
 "use client";
 
 import { useEffect, useState } from "react";
+import { BrowserProvider, Contract, parseEther } from "ethers";
+
 
 type Milestone = {
   id: number;
@@ -28,10 +31,20 @@ type CampaignResponse = {
 
 const API_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
 
+const CONTRACT_ADDRESS =
+  "0x28e59d7A9022C03D6576E354f9Fca333de7b0CD7";
+
+const SEPOLIA_CHAIN_ID = 11155111;
+
+const CONTRACT_ABI = [
+  "function contribute(uint256 campaignId) external payable"
+];
+
 function formatETH(wei: string) {
   const value = BigInt(wei);
   const scale = 10n ** 18n;
   const whole = value / scale;
+
   const fraction = (value % scale)
     .toString()
     .padStart(18, "0")
@@ -46,15 +59,146 @@ function getProgress(raised: string, goal: string) {
 
   if (target <= 0n) return 0;
 
-  const percentage = Number(
-    (BigInt(raised) * 10000n) / target
-  ) / 100;
+  const percentage =
+    Number((BigInt(raised) * 10000n) / target) / 100;
 
   return Math.min(100, percentage);
 }
 
 function shortenAddress(address: string) {
   return `${address.slice(0, 6)}...${address.slice(-4)}`;
+}
+
+function ContributionForm({
+  campaignId,
+  onSuccess
+}: {
+  campaignId: string;
+  onSuccess: (amountWei: bigint) => void;
+}) {
+  const [amount, setAmount] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+
+  async function handleContribution() {
+    setError("");
+    setMessage("");
+
+    if (!window.ethereum) {
+      setError("MetaMask is not installed.");
+      return;
+    }
+
+    let amountWei: bigint;
+
+    try {
+      amountWei = parseEther(amount);
+
+      if (amountWei <= 0n) {
+        setError("Enter an amount greater than zero.");
+        return;
+      }
+    } catch {
+      setError("Enter a valid ETH amount.");
+      return;
+    }
+
+    try {
+      setSubmitting(true);
+
+      const provider = new BrowserProvider(window.ethereum);
+
+      await provider.send("eth_requestAccounts", []);
+
+      const network = await provider.getNetwork();
+
+      if (Number(network.chainId) !== SEPOLIA_CHAIN_ID) {
+        throw new Error(
+          "Please switch MetaMask to the Sepolia test network."
+        );
+      }
+
+      const signer = await provider.getSigner();
+
+      const contract = new Contract(
+        CONTRACT_ADDRESS,
+        CONTRACT_ABI,
+        signer
+      );
+
+      setMessage("Please confirm the transaction in MetaMask...");
+
+      const transaction = await contract.contribute(
+        campaignId,
+        { value: amountWei }
+      );
+
+      setMessage("Transaction submitted. Waiting for confirmation...");
+
+      await transaction.wait();
+
+      onSuccess(amountWei);
+
+      setAmount("");
+      setMessage("Contribution successful!");
+    } catch (err: any) {
+      setError(
+        err?.shortMessage ||
+        err?.reason ||
+        err?.message ||
+        "Contribution failed."
+      );
+      setMessage("");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="mt-6 rounded-xl border border-blue-100 bg-blue-50 p-5">
+      <h4 className="font-semibold text-slate-900">
+        Support this campaign
+      </h4>
+
+      <p className="mt-1 text-sm text-slate-600">
+        Contribute ETH using your connected wallet.
+      </p>
+
+      <div className="mt-4 flex flex-wrap gap-3">
+        <input
+          type="number"
+          min="0"
+          step="any"
+          placeholder="Amount in ETH"
+          value={amount}
+          onChange={(event) => setAmount(event.target.value)}
+          disabled={submitting}
+          className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-4 py-3 text-slate-900 outline-none focus:border-blue-500"
+        />
+
+        <button
+          onClick={handleContribution}
+          disabled={submitting || !amount}
+          className="rounded-lg bg-blue-600 px-5 py-3 font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {submitting ? "Processing..." : "Contribute"}
+        </button>
+      </div>
+
+      {message && (
+        <p className="mt-3 text-sm text-green-700">
+          {message}
+        </p>
+      )}
+
+      {error && (
+        <p className="mt-3 break-words text-sm text-red-700">
+          {error}
+        </p>
+      )}
+    </div>
+  );
 }
 
 export default function CampaignOverview() {
@@ -80,11 +224,17 @@ export default function CampaignOverview() {
         );
 
         if (!response.ok) {
-          throw new Error(`Campaign API returned HTTP ${response.status}`);
+          throw new Error(
+            `Campaign API returned HTTP ${response.status}`
+          );
         }
 
-        const result = await response.json() as CampaignResponse;
-        setCampaigns(Array.isArray(result.data) ? result.data : []);
+        const result =
+          (await response.json()) as CampaignResponse;
+
+        setCampaigns(
+          Array.isArray(result.data) ? result.data : []
+        );
       } catch (err) {
         if (!controller.signal.aborted) {
           setError(
@@ -108,7 +258,9 @@ export default function CampaignOverview() {
   if (loading) {
     return (
       <section className="mt-10 rounded-2xl border border-slate-200 bg-white p-8">
-        <p className="text-slate-500">Loading campaigns from Sepolia...</p>
+        <p className="text-slate-500">
+          Loading campaigns from Sepolia...
+        </p>
       </section>
     );
   }
@@ -131,16 +283,19 @@ export default function CampaignOverview() {
           <p className="text-sm font-semibold uppercase tracking-widest text-blue-600">
             Sepolia testnet
           </p>
+
           <h2 className="mt-2 text-3xl font-bold text-slate-900">
             Campaigns
           </h2>
+
           <p className="mt-2 text-slate-500">
             Campaign information synchronized from the blockchain.
           </p>
         </div>
 
         <span className="rounded-full bg-blue-50 px-4 py-2 text-sm font-medium text-blue-700">
-          {campaigns.length} campaign{campaigns.length === 1 ? "" : "s"}
+          {campaigns.length} campaign
+          {campaigns.length === 1 ? "" : "s"}
         </span>
       </div>
 
@@ -181,21 +336,30 @@ export default function CampaignOverview() {
 
                 <div className="mt-6 grid gap-5 sm:grid-cols-3">
                   <div>
-                    <p className="text-sm text-slate-500">Amount raised</p>
+                    <p className="text-sm text-slate-500">
+                      Amount raised
+                    </p>
+
                     <p className="mt-1 text-xl font-bold text-slate-900">
                       {formatETH(campaign.totalRaisedWei)}
                     </p>
                   </div>
 
                   <div>
-                    <p className="text-sm text-slate-500">Funding goal</p>
+                    <p className="text-sm text-slate-500">
+                      Funding goal
+                    </p>
+
                     <p className="mt-1 text-xl font-bold text-slate-900">
                       {formatETH(campaign.fundingGoalWei)}
                     </p>
                   </div>
 
                   <div>
-                    <p className="text-sm text-slate-500">Creator</p>
+                    <p className="text-sm text-slate-500">
+                      Creator
+                    </p>
+
                     <p className="mt-1 font-semibold text-slate-900">
                       {shortenAddress(campaign.creatorAddress)}
                     </p>
@@ -204,7 +368,10 @@ export default function CampaignOverview() {
 
                 <div className="mt-6">
                   <div className="mb-2 flex justify-between text-sm">
-                    <span className="text-slate-500">Funding progress</span>
+                    <span className="text-slate-500">
+                      Funding progress
+                    </span>
+
                     <span className="font-semibold text-slate-800">
                       {progress.toFixed(1)}%
                     </span>
@@ -252,6 +419,27 @@ export default function CampaignOverview() {
                     ))}
                   </div>
                 </div>
+
+                {campaign.status.toUpperCase() === "FUNDING" && (
+                  <ContributionForm
+                    campaignId={campaign.campaignId}
+                    onSuccess={(amountWei) => {
+                      setCampaigns((current) =>
+                        current.map((item) =>
+                          item.campaignId === campaign.campaignId
+                            ? {
+                                ...item,
+                                totalRaisedWei: (
+                                  BigInt(item.totalRaisedWei) +
+                                  amountWei
+                                ).toString()
+                              }
+                            : item
+                        )
+                      );
+                    }}
+                  />
+                )}
               </article>
             );
           })}
