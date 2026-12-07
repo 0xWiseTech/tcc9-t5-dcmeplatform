@@ -42,11 +42,17 @@ async function main() {
       const indexing = await indexConfirmedBlocks();
       const projection = await projectPendingEvents();
 
-      if (indexing.rangesProcessed > 0 || projection.newlyProjected > 0) {
+      if (
+        indexing.rangesProcessed > 0 ||
+        projection.newlyProjected > 0 ||
+        projection.newlyFailed > 0
+      ) {
         console.log("\nSYNC CYCLE COMPLETED");
         console.log("Indexed ranges:", indexing.rangesProcessed);
         console.log("New events:", indexing.newEvents);
         console.log("New projections:", projection.newlyProjected);
+        console.log("Projection failures this cycle:", projection.newlyFailed);
+        console.log("Events with outstanding errors:", projection.failedEvents);
         console.log("Processed through:", indexing.lastProcessedBlock);
       }
     } catch (error) {

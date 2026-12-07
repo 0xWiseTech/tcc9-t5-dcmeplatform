@@ -1,10 +1,12 @@
 import type { Request, Response } from "express";
+import { isAddress } from "ethers";
 import {
   listCampaigns,
   getCampaignById,
   listCampaignContributors,
   getCampaignActivity,
-  getMilestoneEvidence
+  getMilestoneEvidence,
+  listWalletContributions
 } from "./campaign.service.js";
 
 function getQueryString(value: unknown): string | undefined {
@@ -209,3 +211,46 @@ export async function getMilestoneEvidenceRecords(
   }
 }
 
+
+export async function getWalletContributions(
+  req: Request,
+  res: Response
+) {
+  const walletAddress = req.params.walletAddress;
+
+  const pageValue = getQueryString(req.query.page);
+  const limitValue = getQueryString(req.query.limit);
+
+  const page = pageValue === undefined ? 1 : Number(pageValue);
+  const limit = limitValue === undefined ? 20 : Number(limitValue);
+
+  if (
+    typeof walletAddress !== "string" ||
+    !isAddress(walletAddress) ||
+    !Number.isSafeInteger(page) ||
+    !Number.isSafeInteger(limit) ||
+    page < 1 ||
+    limit < 1 ||
+    limit > 100
+  ) {
+    return res.status(400).json({
+      error: "Invalid wallet address or pagination parameters"
+    });
+  }
+
+  try {
+    const result = await listWalletContributions(
+      walletAddress.toLowerCase(),
+      page,
+      limit
+    );
+
+    return res.status(200).json(result);
+  } catch (error) {
+    console.error("Wallet contributions error:", error);
+
+    return res.status(500).json({
+      error: "Unable to retrieve wallet contributions"
+    });
+  }
+}

@@ -723,4 +723,68 @@ function testNonContributorCannotClaimRefund() public {
     vm.expectRevert(bytes("No contribution"));
     escrow.claimRefund(campaignId);
 }
+
+function testCampaignCompletesAfterFinalMilestoneWithdrawal() public {
+    uint256 campaignId = createTwoMilestoneCampaign();
+
+    // Fund the campaign and activate it.
+    vm.prank(alice);
+    escrow.contribute{value: 10 ether}(campaignId);
+
+    vm.warp(block.timestamp + 1 days);
+    escrow.finalizeFunding(campaignId);
+
+    // Complete and withdraw the first milestone.
+    escrow.submitMilestone(campaignId, "First milestone evidence");
+
+    vm.prank(alice);
+    escrow.voteOnMilestone(campaignId, true);
+
+    CrowdfundingEscrow.Milestone[] memory milestones =
+        escrow.getMilestones(campaignId);
+
+    vm.warp(milestones[0].votingEndsAt);
+    escrow.finalizeMilestone(campaignId);
+
+    uint256 balanceBefore = address(this).balance;
+    escrow.withdrawMilestoneFunds(campaignId, payable(creator));
+
+    assertEq(address(this).balance, balanceBefore + 5 ether);
+
+    // Complete and withdraw the second milestone.
+    escrow.submitMilestone(campaignId, "Second milestone evidence");
+
+    vm.prank(alice);
+    escrow.voteOnMilestone(campaignId, true);
+
+    milestones = escrow.getMilestones(campaignId);
+
+    vm.warp(milestones[1].votingEndsAt);
+    escrow.finalizeMilestone(campaignId);
+
+    balanceBefore = address(this).balance;
+    escrow.withdrawMilestoneFunds(campaignId, payable(creator));
+
+    assertEq(address(this).balance, balanceBefore + 5 ether);
+
+    // Verify the campaign is completed and all funds were released.
+    (
+        ,
+        ,
+        ,
+        ,
+        ,
+        uint256 totalReleased,
+        ,
+        ,
+        CrowdfundingEscrow.CampaignStatus status
+    ) = escrow.getCampaign(campaignId);
+
+    assertEq(
+        uint256(status),
+        uint256(CrowdfundingEscrow.CampaignStatus.Completed)
+    );
+    assertEq(totalReleased, 10 ether);
+}
+
 }

@@ -1,6 +1,9 @@
 
 "use client";
 
+import Link from "next/link";
+import CreatorCampaignActions from "./CreatorCampaignActions";
+
 import { useEffect, useState } from "react";
 import { BrowserProvider, Contract, parseEther } from "ethers";
 
@@ -11,6 +14,8 @@ type Milestone = {
   shareBps: number;
   status: string;
   evidence: string | null;
+  deadline: string | number;
+  votingEndsAt: string | number;
 };
 
 type Campaign = {
@@ -22,6 +27,7 @@ type Campaign = {
   totalRaisedWei: string;
   fundingDeadline: string;
   status: string;
+  currentMilestone: number;
   milestones: Milestone[];
 };
 
@@ -201,10 +207,17 @@ function ContributionForm({
   );
 }
 
-export default function CampaignOverview() {
+type CampaignOverviewProps = {
+  creatorAddress?: string;
+};
+
+export default function CampaignOverview({
+  creatorAddress,
+}: CampaignOverviewProps) {
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -232,8 +245,18 @@ export default function CampaignOverview() {
         const result =
           (await response.json()) as CampaignResponse;
 
+        const allCampaigns = Array.isArray(result.data)
+          ? result.data
+          : [];
+
         setCampaigns(
-          Array.isArray(result.data) ? result.data : []
+          creatorAddress
+            ? allCampaigns.filter(
+                (campaign) =>
+                  campaign.creatorAddress.toLowerCase() ===
+                  creatorAddress.toLowerCase()
+              )
+            : allCampaigns
         );
       } catch (err) {
         if (!controller.signal.aborted) {
@@ -253,7 +276,7 @@ export default function CampaignOverview() {
     void loadCampaigns();
 
     return () => controller.abort();
-  }, []);
+  }, [creatorAddress, refreshKey]);
 
   if (loading) {
     return (
@@ -277,7 +300,7 @@ export default function CampaignOverview() {
   }
 
   return (
-    <section className="mt-12 space-y-6">
+    <section id="campaigns" className="mt-8 space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-sm font-semibold uppercase tracking-widest text-blue-600">
@@ -300,9 +323,33 @@ export default function CampaignOverview() {
       </div>
 
       {campaigns.length === 0 ? (
-        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-slate-500">
-          No campaigns have been indexed yet.
-        </div>
+        creatorAddress ? (
+          <div className="rounded-2xl border border-slate-200 bg-white p-8">
+            <p className="text-sm font-semibold text-slate-500">
+              You haven't created a campaign yet.
+            </p>
+
+            <h3 className="mt-3 text-xl font-semibold text-slate-900">
+              Ready to bring an idea to life?
+            </h3>
+
+            <p className="mt-2 text-slate-600">
+              Launch your first campaign and give people an opportunity
+              to support what you're building.
+            </p>
+
+            <Link
+              href="/create-campaign"
+              className="fb-button fb-button-primary mt-5 inline-flex"
+            >
+              Launch your first campaign
+            </Link>
+          </div>
+        ) : (
+          <div className="rounded-2xl border border-slate-200 bg-white p-8 text-slate-500">
+            No campaigns have been indexed yet.
+          </div>
+        )
       ) : (
         <div className="grid gap-6">
           {campaigns.map((campaign) => {
@@ -321,7 +368,17 @@ export default function CampaignOverview() {
                     Campaign #{campaign.campaignId}
                   </span>
 
-                  <span className="rounded-full bg-green-50 px-3 py-1 text-xs font-semibold text-green-700">
+                  <span
+                    className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                      campaign.status.toUpperCase() === "FAILED"
+                        ? "bg-red-50 text-red-700"
+                        : campaign.status.toUpperCase() === "ACTIVE"
+                          ? "bg-green-50 text-green-700"
+                          : campaign.status.toUpperCase() === "COMPLETED"
+                            ? "bg-blue-50 text-blue-700"
+                            : "bg-amber-50 text-amber-700"
+                    }`}
+                  >
                     {campaign.status}
                   </span>
                 </div>
@@ -419,6 +476,16 @@ export default function CampaignOverview() {
                     ))}
                   </div>
                 </div>
+
+                {creatorAddress && (
+                  <CreatorCampaignActions
+                    campaign={campaign}
+                    walletAddress={creatorAddress}
+                    onSuccess={() =>
+                      setRefreshKey((current) => current + 1)
+                    }
+                  />
+                )}
 
                 {campaign.status.toUpperCase() === "FUNDING" && (
                   <ContributionForm

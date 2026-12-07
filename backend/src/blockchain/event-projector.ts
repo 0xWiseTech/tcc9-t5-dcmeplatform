@@ -4,6 +4,10 @@ import { isAddress } from "ethers";
 import { prisma } from "../database/prisma.js";
 import { escrowContract, contractAddress } from "./escrow.js";
 import { getMilestones } from "./escrow.read.js";
+import {
+  getEventCampaignId,
+  isCampaignEventBlocked
+} from "./projection-queue.js";
 
 const chainId = BigInt(process.env.CHAIN_ID ?? "11155111");
 const address = contractAddress.toLowerCase();
@@ -83,7 +87,7 @@ async function projectOneEvent(event: {
   args: unknown;
   blockNumber: bigint;
   blockTimestamp: Date;
-}) {
+}): Promise<boolean> {
   const args = event.args as Record<string, unknown>;
 
   const campaignId = BigInt(requiredString(args, "campaignId"));
@@ -110,7 +114,7 @@ async function projectOneEvent(event: {
     throw new Error("Unknown campaign status returned by contract");
   }
 
-  await prisma.$transaction(async (tx) => {
+  const projected = await prisma.$transaction(async (tx) => {
     // Prevent already-projected events from being processed again.
     const currentEvent = await tx.chainEvent.findUnique({
       where: { id: event.id },
@@ -118,7 +122,7 @@ async function projectOneEvent(event: {
     });
 
     if (!currentEvent || currentEvent.projectedAt) {
-      return;
+      return false;
     }
 
     // Synchronize the campaign snapshot.
@@ -331,16 +335,37 @@ async function projectOneEvent(event: {
       }
 
       case "FundsReleased": {
-        await tx.fundRelease.createMany({
-          data: [{
+        // The contract releases milestones sequentially.
+        // Count earlier releases to determine this milestone's index.
+        const previousReleaseCount = await tx.fundRelease.count({
+          where: { campaignId: campaign.id }
+        });
+
+        const milestoneId = milestoneIds.get(previousReleaseCount);
+
+        if (!milestoneId) {
+          throw new Error(
+            `Unable to associate fund release with milestone ${previousReleaseCount}`
+          );
+        }
+
+        // Upsert also repairs an existing release whose milestoneId was null.
+        await tx.fundRelease.upsert({
+          where: { chainEventId: event.id },
+          create: {
             campaignId: campaign.id,
             chainEventId: event.id,
-            milestoneId: null,
+            milestoneId,
             recipientAddress: requiredAddress(args, "recipient"),
             amountWei: requiredString(args, "amount"),
             occurredAt: event.blockTimestamp
-          }],
-          skipDuplicates: true
+          },
+          update: {
+            milestoneId,
+            recipientAddress: requiredAddress(args, "recipient"),
+            amountWei: requiredString(args, "amount"),
+            occurredAt: event.blockTimestamp
+          }
         });
 
         break;
@@ -397,40 +422,101 @@ async function projectOneEvent(event: {
         projectionError: null
       }
     });
+
+    return true;
   });
+
+  return projected;
 }
+
+type PendingProjectionEvent = {
+  id: string;
+  eventName: string;
+  args: unknown;
+  blockNumber: bigint;
+  blockTimestamp: Date;
+  logIndex: number;
+};
 
 export async function projectPendingEvents() {
   let projectedCount = 0;
+  let newlyFailed = 0;
+
+  // A failed event blocks later events from that campaign
+  // during this cycle, but does not block unrelated campaigns.
+  const blockedCampaignIds = new Set<string>();
+
+  // Keyset pagination prevents failed events from being fetched
+  // repeatedly in the same cycle.
+  let cursorBlockNumber: bigint | null = null;
+  let cursorLogIndex = -1;
 
   while (true) {
-    const events = await prisma.chainEvent.findMany({
-      where: {
-        chainId,
-        contractAddress: address,
-        canonical: true,
-        projectedAt: null
-      },
-      orderBy: [
-        { blockNumber: "asc" },
-        { logIndex: "asc" }
-      ],
-      take: 50
-    });
+    const events: PendingProjectionEvent[] =
+      await prisma.chainEvent.findMany({
+        where: {
+          chainId,
+          contractAddress: address,
+          canonical: true,
+          projectedAt: null,
+          ...(cursorBlockNumber !== null
+            ? {
+                OR: [
+                  { blockNumber: { gt: cursorBlockNumber } },
+                  {
+                    blockNumber: cursorBlockNumber,
+                    logIndex: { gt: cursorLogIndex }
+                  }
+                ]
+              }
+            : {})
+        },
+        select: {
+          id: true,
+          eventName: true,
+          args: true,
+          blockNumber: true,
+          blockTimestamp: true,
+          logIndex: true
+        },
+        orderBy: [
+          { blockNumber: "asc" },
+          { logIndex: "asc" }
+        ],
+        take: 50
+      });
 
     if (events.length === 0) {
       break;
     }
 
     for (const event of events) {
-      try {
-        await projectOneEvent(event);
-        projectedCount++;
+      cursorBlockNumber = event.blockNumber;
+      cursorLogIndex = event.logIndex;
 
-        console.log(
-          `Projected ${event.eventName} | Block ${event.blockNumber}`
-        );
+      const campaignId = getEventCampaignId(event.args);
+
+      if (isCampaignEventBlocked(event.args, blockedCampaignIds)) {
+        continue;
+      }
+
+      try {
+        const projected = await projectOneEvent(event);
+
+        if (projected) {
+          projectedCount++;
+
+          console.log(
+            `Projected ${event.eventName} | Block ${event.blockNumber}`
+          );
+        }
       } catch (error) {
+        newlyFailed++;
+
+        if (campaignId !== null) {
+          blockedCampaignIds.add(campaignId);
+        }
+
         const message = error instanceof Error
           ? error.message
           : String(error);
@@ -440,9 +526,11 @@ export async function projectPendingEvents() {
           data: { projectionError: message }
         });
 
-        throw new Error(
-          `Projection failed for ${event.eventName} (${event.id}): ${message}`
+        console.error(
+          `Projection deferred: ${event.eventName} | ` +
+          `Block ${event.blockNumber} | Campaign ${campaignId ?? "unknown"}`
         );
+        console.error(message);
       }
     }
   }
@@ -475,6 +563,7 @@ export async function projectPendingEvents() {
 
   return {
     newlyProjected: projectedCount,
+    newlyFailed,
     totalEvents,
     completedEvents,
     failedEvents,

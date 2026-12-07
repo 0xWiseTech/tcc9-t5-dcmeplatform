@@ -1,4 +1,5 @@
 import { prisma } from "../../database/prisma.js";
+import type { Prisma } from "../../generated/prisma/client.js";
 import { contractAddress } from "../../blockchain/escrow.js";
 
 const chainId = BigInt(process.env.CHAIN_ID ?? "11155111");
@@ -16,7 +17,11 @@ const campaignInclude = {
   }
 };
 
-function serializeCampaign(campaign: any) {
+type CampaignWithRelations = Prisma.CampaignGetPayload<{
+  include: typeof campaignInclude
+}>;
+
+function serializeCampaign(campaign: CampaignWithRelations) {
   return {
     id: campaign.id,
     campaignId: campaign.onChainCampaignId.toString(),
@@ -39,7 +44,7 @@ function serializeCampaign(campaign: any) {
     currentMilestone: campaign.currentMilestone,
     status: campaign.status,
 
-    milestones: campaign.milestones.map((milestone: any) => ({
+    milestones: campaign.milestones.map((milestone) => ({
       id: milestone.onChainIndex,
       description: milestone.description,
       evidence: milestone.evidence,
@@ -294,3 +299,56 @@ export async function getMilestoneEvidence(
   };
 }
 
+
+export async function listWalletContributions(
+  walletAddress: string,
+  page: number,
+  limit: number
+) {
+  const where = {
+    walletAddress: walletAddress.toLowerCase(),
+    campaign: {
+      is: {
+        chainId,
+        contractAddress: contractAddress.toLowerCase()
+      }
+    }
+  };
+
+  const [records, total] = await prisma.$transaction([
+    prisma.campaignContributor.findMany({
+      where,
+      include: {
+        campaign: {
+          include: campaignInclude
+        }
+      },
+      orderBy: {
+        lastContributionAt: "desc"
+      },
+      skip: (page - 1) * limit,
+      take: limit
+    }),
+
+    prisma.campaignContributor.count({ where })
+  ]);
+
+  return {
+    data: records.map((record) => ({
+      ...serializeCampaign(record.campaign),
+      contribution: {
+        walletAddress: record.walletAddress,
+        totalContributedWei: record.totalContributedWei.toString(),
+        contributionCount: record.contributionCount,
+        firstContributionAt: record.firstContributionAt,
+        lastContributionAt: record.lastContributionAt
+      }
+    })),
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit)
+    }
+  };
+}

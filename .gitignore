@@ -41,3 +41,23 @@ yarn-error.log*
 next-env.d.ts
 
 /lib/generated/prisma
+
+# Local backups, temporary files and Windows metadata
+*.backup
+*.tmp
+*:Zone.Identifier
+
+# Allow safe example environment templates
+!.env.example
+
+# Local development backups and generated diagnostics
+/backups/
+/contracts/coverage-debug.txt
+/backend/scripts/check-campaign-state.ts
+/backend/scripts/check-indexer-state.ts
+/backend/scripts/diagnose-indexer.ts
+/backend/scripts/recover-campaign-2.ts
+/backend/scripts/recover-campaign-event.ts
+/backend/scripts/recover-campaign-failure.ts
+/backend/scripts/test-rpc-logs.ts
+/public/*.Identifier

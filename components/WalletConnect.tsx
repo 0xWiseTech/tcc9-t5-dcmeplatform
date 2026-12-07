@@ -1,52 +1,42 @@
-
 "use client";
 
-import { useState } from "react";
-import { connectWallet } from "@/lib/web3";
+import { useWallet } from "@/context/WalletContext";
 
 export default function WalletConnect() {
-  const [address, setAddress] = useState("");
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
-
-  const handleConnect = async () => {
-    setError("");
-    setLoading(true);
-
-    try {
-      const { address } = await connectWallet();
-      setAddress(address);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Wallet connection failed."
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleDisconnect = () => {
-    setAddress("");
-    setError("");
-  };
+  const {
+    address,
+    connected,
+    connecting,
+    error,
+    connect,
+    disconnect,
+    chainId,
+  } = useWallet();
 
   return (
     <div>
-      {address ? (
+      {connected ? (
         <button
-          onClick={handleDisconnect}
-          className="bg-red-600 text-white px-4 py-2 rounded"
+          onClick={disconnect}
+          className="fb-button fb-button-primary"
+          title="Disconnect wallet from FundBridge"
         >
           Disconnect ({address.slice(0, 6)}...)
         </button>
       ) : (
         <button
-          onClick={handleConnect}
-          disabled={loading}
-          className="bg-black text-white px-4 py-2 rounded disabled:opacity-50"
+          onClick={connect}
+          disabled={connecting}
+          className="fb-button fb-button-primary disabled:opacity-50"
         >
-          {loading ? "Connecting..." : "Connect Wallet"}
+          {connecting ? "Connecting..." : "Connect Wallet"}
         </button>
+      )}
+
+      {connected && chainId !== 11155111 && (
+        <p className="mt-2 text-sm text-red-600">
+          Please switch to Sepolia.
+        </p>
       )}
 
       {error && (
