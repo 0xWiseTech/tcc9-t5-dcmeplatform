@@ -24,6 +24,7 @@ jobs:
 
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      DIRECT_URL: ${{ secrets.DIRECT_URL }}
       SEPOLIA_RPC_URL: ${{ secrets.SEPOLIA_RPC_URL }}
       DEPLOYMENT_BLOCK: ${{ secrets.DEPLOYMENT_BLOCK }}
       CHAIN_ID: "11155111"
