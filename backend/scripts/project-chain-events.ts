@@ -12,7 +12,7 @@ async function main() {
   console.log("\nPROJECTION COMPLETE");
   console.table(result);
 
-  if (result.failedEvents > 0) {
+  if (result.newlyFailed > 0) {
     process.exitCode = 1;
   }
 }

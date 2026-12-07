@@ -1,0 +1,54 @@
+name: FundBridge Blockchain Indexer
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fundbridge-sepolia-indexer
+  cancel-in-progress: false
+
+jobs:
+  synchronize:
+    name: Synchronize Sepolia events
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    defaults:
+      run:
+        working-directory: backend
+
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      SEPOLIA_RPC_URL: ${{ secrets.SEPOLIA_RPC_URL }}
+      DEPLOYMENT_BLOCK: ${{ secrets.DEPLOYMENT_BLOCK }}
+      CHAIN_ID: "11155111"
+      CONTRACT_ADDRESS: "0x28e59d7A9022C03D6576E354f9Fca333de7b0CD7"
+      INDEXER_CONFIRMATIONS: "12"
+      INDEXER_CHUNK_SIZE: "10"
+      INDEXER_CONCURRENCY: "4"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install backend dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npx prisma generate --schema prisma/schema.prisma
+
+      - name: Index confirmed blockchain events
+        run: npm run blockchain:index
+
+      - name: Project events into PostgreSQL
+        run: npm run blockchain:project
