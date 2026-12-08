@@ -3,6 +3,8 @@
 
 import Link from "next/link";
 import CreatorCampaignActions from "./CreatorCampaignActions";
+import CampaignActivity from "./CampaignActivity";
+import { CampaignFailureDetails, RefundStamp, getRefundSummary as getOnChainRefundSummary } from "./CampaignFailureStatus";
 
 import { useEffect, useState } from "react";
 import { BrowserProvider, Contract, parseEther } from "ethers";
@@ -23,8 +25,13 @@ type Campaign = {
   creatorAddress: string;
   title: string;
   description: string;
+  coverImageUrl: string | null;
   fundingGoalWei: string;
   totalRaisedWei: string;
+  totalReleasedWei: string;
+  totalRefundClaimedWei: string;
+  contributorCount: string;
+  refundClaimCount: string;
   fundingDeadline: string;
   status: string;
   currentMilestone: number;
@@ -73,6 +80,114 @@ function getProgress(raised: string, goal: string) {
 
 function shortenAddress(address: string) {
   return `${address.slice(0, 6)}...${address.slice(-4)}`;
+}
+
+function getCampaignFailureReason(campaign: Campaign): string {
+  const rejectedMilestone = campaign.milestones.find(
+    (milestone) => milestone.status.toUpperCase() === "REJECTED"
+  );
+
+  if (rejectedMilestone) {
+    return (
+      `Milestone ${rejectedMilestone.id + 1} did not meet the contract's ` +
+      "contributor-voting requirements. The required quorum or approval " +
+      "threshold was not achieved, so the campaign was marked as failed."
+    );
+  }
+
+  const raised = BigInt(campaign.totalRaisedWei || "0");
+  const goal = BigInt(campaign.fundingGoalWei || "0");
+
+  if (raised < goal) {
+    return (
+      `The campaign raised ${formatETH(raised.toString())} against its ` +
+      `${formatETH(goal.toString())} funding goal before the funding ` +
+      "deadline. The target was not met, so the campaign was not activated."
+    );
+  }
+
+  const currentMilestone = campaign.milestones.find(
+    (milestone) => milestone.id === campaign.currentMilestone
+  );
+
+  if (
+    currentMilestone &&
+    currentMilestone.status.toUpperCase() === "PENDING"
+  ) {
+    return (
+      `Milestone ${currentMilestone.id + 1} remained pending after its ` +
+      "deadline. Evidence had not been submitted, so the smart contract " +
+      "marked the campaign as failed."
+    );
+  }
+
+  return (
+    "The smart contract recorded this campaign as failed. " +
+    "The specific failure trigger could not be identified from the " +
+    "synchronized campaign data. Review the on-chain activity below."
+  );
+}
+
+type RefundSummary = {
+  label: string;
+  detail: string;
+  tone: "success" | "warning" | "neutral" | "danger";
+};
+
+function getRefundSummary(campaign: Campaign): RefundSummary {
+  const contributors = BigInt(campaign.contributorCount || "0");
+  const claims = BigInt(campaign.refundClaimCount || "0");
+
+  const raised = BigInt(campaign.totalRaisedWei || "0");
+  const released = BigInt(campaign.totalReleasedWei || "0");
+  const refunded = BigInt(campaign.totalRefundClaimedWei || "0");
+
+  const refundPool =
+    raised > released ? raised - released : 0n;
+
+  const outstanding =
+    refundPool > refunded ? refundPool - refunded : 0n;
+
+  if (contributors === 0n) {
+    return {
+      label: "NO REFUNDS DUE",
+      tone: "neutral",
+      detail:
+        "No contributions were recorded, so there were no contributor refunds to claim."
+    };
+  }
+
+  if (claims > contributors) {
+    return {
+      label: "VERIFY REFUNDS",
+      tone: "danger",
+      detail:
+        "The indexed refund-claim count is higher than the contributor count. " +
+        "Refund completion cannot be confirmed from these records."
+    };
+  }
+
+  if (claims === contributors) {
+    return {
+      label: "REFUNDED",
+      tone: "success",
+      detail:
+        `All ${contributors.toString()} contributor wallets have claimed ` +
+        `their refunds. Total returned to contributors: ` +
+        `${formatETH(refunded.toString())}.`
+    };
+  }
+
+  return {
+    label: "REFUND ONGOING",
+    tone: "warning",
+    detail:
+      `Refund claims received from ${claims.toString()} of ` +
+      `${contributors.toString()} contributors. ` +
+      `${(contributors - claims).toString()} still need to claim. ` +
+      `Returned so far: ${formatETH(refunded.toString())}. ` +
+      `Remaining refundable balance: ${formatETH(outstanding.toString())}.`
+  };
 }
 
 function ContributionForm({
@@ -162,7 +277,7 @@ function ContributionForm({
   }
 
   return (
-    <div className="mt-6 rounded-xl border border-blue-100 bg-blue-50 p-5">
+    <div className="mt-6 rounded-xl border border-rose-100 bg-rose-50 p-5">
       <h4 className="font-semibold text-slate-900">
         Support this campaign
       </h4>
@@ -186,7 +301,7 @@ function ContributionForm({
         <button
           onClick={handleContribution}
           disabled={submitting || !amount}
-          className="rounded-lg bg-blue-600 px-5 py-3 font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+          className="rounded-lg bg-[#d94f5b] px-5 py-3 font-semibold text-white hover:bg-[#c83f4c] disabled:cursor-not-allowed disabled:opacity-50"
         >
           {submitting ? "Processing..." : "Contribute"}
         </button>
@@ -303,7 +418,7 @@ export default function CampaignOverview({
     <section id="campaigns" className="mt-8 space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-sm font-semibold uppercase tracking-widest text-blue-600">
+          <p className="text-sm font-semibold uppercase tracking-widest text-[#d94f5b]">
             Sepolia testnet
           </p>
 
@@ -316,7 +431,7 @@ export default function CampaignOverview({
           </p>
         </div>
 
-        <span className="rounded-full bg-blue-50 px-4 py-2 text-sm font-medium text-blue-700">
+        <span className="rounded-full bg-rose-50 px-4 py-2 text-sm font-medium text-[#d94f5b]">
           {campaigns.length} campaign
           {campaigns.length === 1 ? "" : "s"}
         </span>
@@ -358,38 +473,90 @@ export default function CampaignOverview({
               campaign.fundingGoalWei
             );
 
+            const isFailed =
+              campaign.status.toUpperCase() === "FAILED";
+
+            const isCompleted =
+              campaign.status.toUpperCase() === "COMPLETED";
+
+            const refundSummary = isFailed
+              ? getOnChainRefundSummary(campaign)
+              : null;
+
+            const normalStatusClass =
+              campaign.status.toUpperCase() === "ACTIVE"
+                ? "bg-green-50 text-green-700"
+                : isCompleted
+                  ? "bg-slate-100 text-slate-700"
+                  : "bg-amber-50 text-amber-700";
+
+            const failedStatusClass =
+              refundSummary?.tone === "danger"
+                ? "bg-red-50 text-red-700"
+                : "bg-slate-100 text-slate-700";
+
             return (
               <article
                 key={campaign.campaignId}
-                className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
+                className="relative rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
               >
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <span className="text-sm font-medium text-slate-500">
-                    Campaign #{campaign.campaignId}
-                  </span>
+                {campaign.coverImageUrl && (
+                  <div className="mb-5 overflow-hidden rounded-xl border border-slate-100">
+                    <img
+                      src={campaign.coverImageUrl}
+                      alt={`${campaign.title} campaign cover`}
+                      loading="lazy"
+                      className="h-52 w-full object-cover sm:h-64"
+                    />
+                  </div>
+                )}
 
-                  <span
-                    className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                      campaign.status.toUpperCase() === "FAILED"
-                        ? "bg-red-50 text-red-700"
-                        : campaign.status.toUpperCase() === "ACTIVE"
-                          ? "bg-green-50 text-green-700"
-                          : campaign.status.toUpperCase() === "COMPLETED"
-                            ? "bg-blue-50 text-blue-700"
-                            : "bg-amber-50 text-amber-700"
-                    }`}
-                  >
-                    {campaign.status}
-                  </span>
+                <div className="flex items-start justify-between gap-4 sm:gap-6">
+                  <div className="min-w-0 flex-1">
+                    <span className="text-sm font-medium text-slate-500">
+                      Campaign #{campaign.campaignId}
+                    </span>
+
+                    <h3 className="mt-3 text-2xl font-extrabold tracking-tight text-[#d94f5b] sm:text-3xl">
+                      {campaign.title}
+                    </h3>
+
+                    <p className="mt-2 leading-relaxed text-slate-600">
+                      {campaign.description}
+                    </p>
+                  </div>
+
+                  <div className="shrink-0">
+                    {isFailed &&
+                    (refundSummary?.tone === "success" ||
+                      refundSummary?.tone === "warning") ? (
+                      <RefundStamp
+                        label={refundSummary.label}
+                        tone={
+                          refundSummary.tone === "success"
+                            ? "success"
+                            : "warning"
+                        }
+                      />
+                    ) : (
+                      <span
+                        className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${
+                          isFailed
+                            ? failedStatusClass
+                            : normalStatusClass
+                        }`}
+                      >
+                        {isFailed
+                          ? refundSummary?.label
+                          : campaign.status}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
-                <h3 className="mt-4 text-2xl font-bold text-slate-900">
-                  {campaign.title}
-                </h3>
-
-                <p className="mt-2 leading-relaxed text-slate-600">
-                  {campaign.description}
-                </p>
+                {isFailed && (
+                  <CampaignFailureDetails campaign={campaign} />
+                )}
 
                 <div className="mt-6 grid gap-5 sm:grid-cols-3">
                   <div>
@@ -436,7 +603,11 @@ export default function CampaignOverview({
 
                   <div className="h-3 overflow-hidden rounded-full bg-slate-100">
                     <div
-                      className="h-full rounded-full bg-blue-600 transition-all"
+                      className={`h-full rounded-full transition-all ${
+                        isFailed || isCompleted
+                          ? "bg-slate-400"
+                          : "bg-[#d94f5b]"
+                      }`}
                       style={{ width: `${progress}%` }}
                     />
                   </div>
@@ -458,7 +629,7 @@ export default function CampaignOverview({
                             {milestone.id + 1}. {milestone.description}
                           </span>
 
-                          <span className="text-sm font-semibold text-blue-700">
+                          <span className="text-sm font-semibold text-[#d94f5b]">
                             {milestone.status}
                           </span>
                         </div>
@@ -476,6 +647,12 @@ export default function CampaignOverview({
                     ))}
                   </div>
                 </div>
+
+                <CampaignActivity
+                  campaignId={campaign.campaignId}
+                  campaignTitle={campaign.title}
+                  refreshKey={refreshKey}
+                />
 
                 {creatorAddress && (
                   <CreatorCampaignActions

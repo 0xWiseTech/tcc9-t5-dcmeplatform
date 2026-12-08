@@ -3,12 +3,20 @@
 import { useState } from "react";
 import { ethers } from "ethers";
 import { connectWallet } from "@/lib/web3";
+import { uploadFundBridgeImages } from "@/lib/mediaUpload";
 
 const CONTRACT_ADDRESS = "0x28e59d7A9022C03D6576E354f9Fca333de7b0CD7";
 
 const CONTRACT_ABI = [
   "function createCampaign(string title,string description,uint256 fundingGoal,uint64 fundingDeadline,string[] milestoneDescriptions,uint16[] milestoneShares,uint64[] milestoneDeadlines) returns (uint256)",
+  "event CampaignCreated(uint256 indexed campaignId,address indexed creator,uint256 fundingGoal,uint64 fundingDeadline)",
 ];
+
+type ReceiptLog = {
+  address: string;
+  topics: readonly string[];
+  data: string;
+};
 
 type Milestone = {
   description: string;
@@ -47,6 +55,8 @@ export default function CreateCampaign() {
   const [error, setError] = useState("");
   const [txHash, setTxHash] = useState("");
   const [success, setSuccess] = useState(false);
+  const [coverImage, setCoverImage] = useState<File | null>(null);
+  const [mediaNotice, setMediaNotice] = useState("");
 
   const updateMilestone = (
     index: number,
@@ -87,6 +97,7 @@ export default function CreateCampaign() {
     setError("");
     setTxHash("");
     setSuccess(false);
+    setMediaNotice("");
 
     try {
       if (!title.trim() || !description.trim()) {
@@ -205,6 +216,54 @@ export default function CreateCampaign() {
       }
 
       setSuccess(true);
+
+      if (coverImage) {
+        try {
+          const createdEvent = receipt.logs
+            .filter(
+              (log: ReceiptLog) =>
+                log.address.toLowerCase() === CONTRACT_ADDRESS.toLowerCase()
+            )
+            .map((log: ReceiptLog) => {
+              try {
+                return contract.interface.parseLog(log);
+              } catch {
+                return null;
+              }
+            })
+            .find(
+              (item: {
+                name: string;
+                args: { campaignId: { toString(): string } };
+              } | null) => item?.name === "CampaignCreated"
+            );
+
+          const newCampaignId =
+            createdEvent?.args.campaignId?.toString();
+
+          if (!newCampaignId) {
+            throw new Error("Could not identify the newly created campaign.");
+          }
+
+          await uploadFundBridgeImages({
+            action: "campaign-cover",
+            campaignId: newCampaignId,
+            milestoneIndex: null,
+            files: [coverImage],
+            signer
+          });
+
+          setMediaNotice("Campaign cover image uploaded successfully.");
+        } catch (uploadError) {
+          setMediaNotice(
+            `Campaign created successfully, but the cover image could not be uploaded: ${
+              uploadError instanceof Error
+                ? uploadError.message
+                : "Unknown upload error."
+            }`
+          );
+        }
+      }
     } catch (err: unknown) {
       const message =
         err instanceof Error ? err.message : "Campaign creation failed.";
@@ -262,6 +321,30 @@ export default function CreateCampaign() {
             required
             className="w-full rounded-lg border border-slate-300 px-4 py-3 text-slate-900 outline-none focus:border-blue-500"
           />
+        </div>
+
+        <div>
+          <label className="mb-2 block text-sm font-medium text-slate-700">
+            Campaign cover image (optional)
+          </label>
+          <input
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            disabled={loading}
+            onChange={(event) =>
+              setCoverImage(event.target.files?.[0] ?? null)
+            }
+            className="w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm text-slate-700"
+          />
+          <p className="mt-2 text-xs text-slate-500">
+            JPEG, PNG or WebP. Maximum 5 MB. The image is uploaded after your
+            campaign is successfully created.
+          </p>
+          {coverImage && (
+            <p className="mt-2 text-sm text-slate-600">
+              Selected: {coverImage.name}
+            </p>
+          )}
         </div>
 
         <div className="grid gap-5 md:grid-cols-2">
@@ -416,6 +499,9 @@ export default function CreateCampaign() {
             <p className="mt-1">
               Your campaign has been successfully created on the Sepolia test network.
             </p>
+            {mediaNotice && (
+              <p className="mt-2 text-sm">{mediaNotice}</p>
+            )}
           </div>
         )}
 

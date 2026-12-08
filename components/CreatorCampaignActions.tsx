@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { BrowserProvider, Contract } from "ethers";
+import { uploadFundBridgeImages } from "@/lib/mediaUpload";
 
 const CONTRACT_ADDRESS =
   "0x28e59d7A9022C03D6576E354f9Fca333de7b0CD7";
@@ -73,6 +74,9 @@ export default function CreatorCampaignActions({
   onSuccess
 }: Props) {
   const [evidence, setEvidence] = useState("");
+  const [selectedPhotos, setSelectedPhotos] = useState<File[]>([]);
+  const [photoStatus, setPhotoStatus] = useState("");
+  const [photoError, setPhotoError] = useState("");
   const [pendingAction, setPendingAction] = useState<Action | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -213,6 +217,33 @@ export default function CreatorCampaignActions({
 
       if (action === "submitMilestone") {
         setEvidence("");
+
+        if (selectedPhotos.length > 0 && currentMilestone) {
+          try {
+            setPhotoError("");
+            setPhotoStatus("Uploading milestone photos...");
+
+            await uploadFundBridgeImages({
+              action: "milestone-photos",
+              campaignId: campaign.campaignId,
+              milestoneIndex: currentMilestone.id,
+              files: selectedPhotos,
+              signer
+            });
+
+            setSelectedPhotos([]);
+            setPhotoStatus("Milestone photos uploaded successfully.");
+          } catch (uploadError) {
+            setPhotoStatus(
+              "The milestone was submitted successfully. The photos still need uploading."
+            );
+            setPhotoError(
+              uploadError instanceof Error
+                ? uploadError.message
+                : "Photo upload failed."
+            );
+          }
+        }
       }
 
       onSuccess();
@@ -225,6 +256,55 @@ export default function CreatorCampaignActions({
       setMessage("");
     } finally {
       setPendingAction(null);
+    }
+  }
+
+  async function retryPhotoUpload() {
+    if (!currentMilestone || selectedPhotos.length === 0) return;
+
+    try {
+      setPhotoError("");
+      setPhotoStatus("Connecting wallet...");
+
+      if (!window.ethereum) {
+        throw new Error("MetaMask is not available.");
+      }
+
+      const provider = new BrowserProvider(window.ethereum);
+      const network = await provider.getNetwork();
+
+      if (network.chainId !== SEPOLIA_CHAIN_ID) {
+        throw new Error("Please switch to the Sepolia test network.");
+      }
+
+      const signer = await provider.getSigner();
+      const signerAddress = await signer.getAddress();
+
+      if (signerAddress.toLowerCase() !== campaign.creatorAddress.toLowerCase()) {
+        throw new Error("Only the campaign creator can upload these photos.");
+      }
+
+      setPhotoStatus("Uploading milestone photos...");
+
+      await uploadFundBridgeImages({
+        action: "milestone-photos",
+        campaignId: campaign.campaignId,
+        milestoneIndex: currentMilestone.id,
+        files: selectedPhotos,
+        signer
+      });
+
+      setSelectedPhotos([]);
+      setPhotoStatus("Milestone photos uploaded successfully.");
+      setPhotoError("");
+      onSuccess();
+    } catch (uploadError) {
+      setPhotoStatus("");
+      setPhotoError(
+        uploadError instanceof Error
+          ? uploadError.message
+          : "Photo upload failed."
+      );
     }
   }
 
@@ -322,6 +402,44 @@ export default function CreatorCampaignActions({
                     className="mt-4 w-full rounded-lg border border-slate-300 bg-white p-3 text-sm text-slate-900 outline-none focus:border-blue-500"
                   />
 
+                  <div className="mt-4">
+                    <label className="mb-2 block text-sm font-medium text-slate-700">
+                      Milestone photos (optional)
+                    </label>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      multiple
+                      disabled={pendingAction !== null}
+                      onChange={(event) => {
+                        const files = Array.from(event.target.files ?? []);
+                        if (files.length > 5) {
+                          setPhotoError("Select no more than five photos.");
+                          setSelectedPhotos(files.slice(0, 5));
+                        } else {
+                          setPhotoError("");
+                          setSelectedPhotos(files);
+                        }
+                      }}
+                      className="w-full rounded-lg border border-slate-300 bg-white p-3 text-sm text-slate-700"
+                    />
+                    <p className="mt-1 text-xs text-slate-500">
+                      Select up to five JPEG, PNG or WebP images, maximum 5 MB each.
+                      They upload after the milestone transaction is confirmed.
+                    </p>
+                    {selectedPhotos.length > 0 && (
+                      <p className="mt-2 text-sm text-slate-600">
+                        {selectedPhotos.length} photo(s) selected
+                      </p>
+                    )}
+                    {photoError && (
+                      <p className="mt-2 text-sm text-red-600">{photoError}</p>
+                    )}
+                    {photoStatus && (
+                      <p className="mt-2 text-sm text-slate-600">{photoStatus}</p>
+                    )}
+                  </div>
+
                   <button
                     onClick={() => handleAction("submitMilestone")}
                     disabled={
@@ -352,7 +470,46 @@ export default function CreatorCampaignActions({
                 {currentMilestone.description}
               </p>
 
-              <p className="mt-2 text-sm text-slate-600">
+              <div className="mt-4 rounded-lg border border-slate-200 bg-white p-3">
+                <label className="mb-2 block text-sm font-medium text-slate-700">
+                  Add or retry milestone photos (optional)
+                </label>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  multiple
+                  disabled={pendingAction !== null}
+                  onChange={(event) => {
+                    const files = Array.from(event.target.files ?? []);
+                    setPhotoError(
+                      files.length > 5 ? "Select no more than five photos." : ""
+                    );
+                    setSelectedPhotos(files.slice(0, 5));
+                  }}
+                  className="w-full rounded-lg border border-slate-300 bg-white p-3 text-sm text-slate-700"
+                />
+                <p className="mt-1 text-xs text-slate-500">
+                  Up to five JPEG, PNG or WebP images, maximum 5 MB each.
+                </p>
+                {selectedPhotos.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={retryPhotoUpload}
+                    disabled={pendingAction !== null}
+                    className="mt-3 rounded-lg bg-[#d94f5b] px-4 py-2 text-sm font-semibold text-white hover:bg-[#c43f4c] disabled:opacity-50"
+                  >
+                    Upload {selectedPhotos.length} photo(s)
+                  </button>
+                )}
+                {photoError && (
+                  <p className="mt-2 text-sm text-red-600">{photoError}</p>
+                )}
+                {photoStatus && (
+                  <p className="mt-2 text-sm text-slate-600">{photoStatus}</p>
+                )}
+              </div>
+
+              <p className="mt-3 text-sm text-slate-600">
                 Voting ends: {formatDate(currentMilestone.votingEndsAt)}
               </p>
 

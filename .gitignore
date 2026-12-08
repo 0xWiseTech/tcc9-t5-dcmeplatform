@@ -61,3 +61,5 @@ next-env.d.ts
 /backend/scripts/recover-campaign-failure.ts
 /backend/scripts/test-rpc-logs.ts
 /public/*.Identifier
+
+.neon

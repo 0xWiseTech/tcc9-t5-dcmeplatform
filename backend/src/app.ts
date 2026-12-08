@@ -8,6 +8,7 @@ import { verifyBlockchainConnection } from "./blockchain/provider.js";
 
 import blockchainRoutes from "./modules/blockchain/blockchain.routes.js";
 import campaignRoutes from "./modules/campaigns/campaign.routes.js";
+import mediaRoutes from "./modules/media/media.routes.js";
 
 const app = express();
 
@@ -164,6 +165,7 @@ appInstance.use("/api", apiLimiter);
 // 6. API routes
 appInstance.use("/api/v1/blockchain", blockchainRoutes);
 appInstance.use("/api/v1/campaigns", campaignRoutes);
+appInstance.use("/api/v1/media", mediaRoutes);
 
 // 7. JSON 404 response
 appInstance.use((_req, res) => {

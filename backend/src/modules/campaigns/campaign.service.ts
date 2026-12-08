@@ -21,7 +21,10 @@ type CampaignWithRelations = Prisma.CampaignGetPayload<{
   include: typeof campaignInclude
 }>;
 
-function serializeCampaign(campaign: CampaignWithRelations) {
+function serializeCampaign(
+  campaign: CampaignWithRelations,
+  coverImageUrl: string | null = null
+) {
   return {
     id: campaign.id,
     campaignId: campaign.onChainCampaignId.toString(),
@@ -31,6 +34,7 @@ function serializeCampaign(campaign: CampaignWithRelations) {
     creatorAddress: campaign.creatorAddress,
     title: campaign.title,
     description: campaign.description,
+    coverImageUrl,
 
     fundingGoalWei: campaign.fundingGoalWei.toString(),
     totalRaisedWei: campaign.totalRaisedWei.toString(),
@@ -65,6 +69,38 @@ function serializeCampaign(campaign: CampaignWithRelations) {
   };
 }
 
+async function serializeCampaigns(campaigns: CampaignWithRelations[]) {
+  if (campaigns.length === 0) return [];
+
+  const coverImages = await prisma.campaignCoverImage.findMany({
+    where: {
+      chainId,
+      contractAddress: contractAddress.toLowerCase(),
+      onChainCampaignId: {
+        in: campaigns.map((campaign) => campaign.onChainCampaignId)
+      }
+    },
+    select: {
+      onChainCampaignId: true,
+      reference: true
+    }
+  });
+
+  const coverByCampaignId = new Map(
+    coverImages.map((image) => [
+      image.onChainCampaignId.toString(),
+      image.reference
+    ])
+  );
+
+  return campaigns.map((campaign) =>
+    serializeCampaign(
+      campaign,
+      coverByCampaignId.get(campaign.onChainCampaignId.toString()) ?? null
+    )
+  );
+}
+
 export async function listCampaigns(page: number, limit: number) {
   const where = {
     chainId,
@@ -85,7 +121,7 @@ export async function listCampaigns(page: number, limit: number) {
   ]);
 
   return {
-    data: campaigns.map(serializeCampaign),
+    data: await serializeCampaigns(campaigns),
     pagination: {
       page,
       limit,
@@ -109,7 +145,8 @@ export async function getCampaignById(campaignId: string) {
     return null;
   }
 
-  return serializeCampaign(campaign);
+  const [serializedCampaign] = await serializeCampaigns([campaign]);
+  return serializedCampaign;
 }
 
 export async function listCampaignContributors(
@@ -248,40 +285,50 @@ export async function getMilestoneEvidence(
 
   if (!milestone) return null;
 
-  const records = await prisma.evidenceRecord.findMany({
-    where: {
-      milestoneId: milestone.id,
-      chainEvent: {
-        is: {
-          chainId,
-          contractAddress: contractAddress.toLowerCase(),
-          canonical: true
+  const [records, photos] = await prisma.$transaction([
+    prisma.evidenceRecord.findMany({
+      where: {
+        milestoneId: milestone.id,
+        OR: [
+          {
+            chainEvent: {
+              is: {
+                chainId,
+                contractAddress: contractAddress.toLowerCase(),
+                canonical: true
+              }
+            }
+          },
+          { chainEventId: null }
+        ]
+      },
+      include: {
+        chainEvent: {
+          select: {
+            eventName: true,
+            transactionHash: true,
+            logIndex: true,
+            blockNumber: true,
+            blockTimestamp: true
+          }
         }
-      }
-    },
-    include: {
-      chainEvent: {
-        select: {
-          eventName: true,
-          transactionHash: true,
-          logIndex: true,
-          blockNumber: true,
-          blockTimestamp: true
-        }
-      }
-    },
-    orderBy: {
-      createdAt: "desc"
-    }
-  });
+      },
+      orderBy: { createdAt: "desc" }
+    }),
 
-  return {
-    campaignId,
-    milestone: {
-      id: milestone.onChainIndex,
-      description: milestone.description
-    },
-    data: records.map((record) => ({
+    prisma.campaignMilestonePhoto.findMany({
+      where: {
+        chainId,
+        contractAddress: contractAddress.toLowerCase(),
+        onChainCampaignId: campaignId,
+        milestoneIndex
+      },
+      orderBy: { createdAt: "desc" }
+    })
+  ]);
+
+  const data = [
+    ...records.map((record) => ({
       id: record.id,
       submittedByAddress: record.submittedByAddress,
       reference: record.reference,
@@ -294,11 +341,36 @@ export async function getMilestoneEvidence(
       transactionHash: record.chainEvent?.transactionHash ?? null,
       logIndex: record.chainEvent?.logIndex ?? null,
       blockNumber: record.chainEvent?.blockNumber.toString() ?? null,
-      blockTimestamp: record.chainEvent?.blockTimestamp ?? null
+      blockTimestamp: record.chainEvent?.blockTimestamp ?? null,
+      mediaType: record.chainEvent ? "onchain" : "evidence"
+    })),
+    ...photos.map((photo) => ({
+      id: photo.id,
+      submittedByAddress: photo.creatorAddress,
+      reference: photo.reference,
+      contentHash: photo.contentHash,
+      fileName: photo.fileName,
+      mimeType: photo.mimeType,
+      sizeBytes: photo.sizeBytes.toString(),
+      createdAt: photo.createdAt,
+      eventName: null,
+      transactionHash: null,
+      logIndex: null,
+      blockNumber: null,
+      blockTimestamp: null,
+      mediaType: "photo"
     }))
+  ].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+
+  return {
+    campaignId,
+    milestone: {
+      id: milestone.onChainIndex,
+      description: milestone.description
+    },
+    data
   };
 }
-
 
 export async function listWalletContributions(
   walletAddress: string,
@@ -333,9 +405,13 @@ export async function listWalletContributions(
     prisma.campaignContributor.count({ where })
   ]);
 
+  const serializedCampaigns = await serializeCampaigns(
+    records.map((record) => record.campaign)
+  );
+
   return {
-    data: records.map((record) => ({
-      ...serializeCampaign(record.campaign),
+    data: records.map((record, index) => ({
+      ...serializedCampaigns[index],
       contribution: {
         walletAddress: record.walletAddress,
         totalContributedWei: record.totalContributedWei.toString(),

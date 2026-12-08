@@ -7,6 +7,15 @@ const CONTRACT_ADDRESS =
   "0x28e59d7A9022C03D6576E354f9Fca333de7b0CD7";
 
 const SEPOLIA_CHAIN_ID = 11155111n;
+const API_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
+
+type MilestonePhoto = {
+  id: string;
+  reference: string;
+  fileName: string | null;
+  mimeType: string | null;
+  mediaType: string;
+};
 
 const ABI = [
   "function contributions(uint256,address) view returns (uint256)",
@@ -92,6 +101,9 @@ export default function ContributorCampaignActions({
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [now, setNow] = useState(Date.now());
+  const [milestonePhotos, setMilestonePhotos] = useState<MilestonePhoto[]>([]);
+  const [photosLoading, setPhotosLoading] = useState(false);
+  const [photosError, setPhotosError] = useState("");
 
   const currentMilestone = campaign.milestones.find(
     (milestone) => milestone.id === campaign.currentMilestone
@@ -226,6 +238,55 @@ export default function ContributorCampaignActions({
     currentMilestone?.id,
     walletAddress
   ]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    async function loadMilestonePhotos() {
+      if (!API_URL || !currentMilestone) {
+        setMilestonePhotos([]);
+        setPhotosLoading(false);
+        return;
+      }
+
+      setPhotosLoading(true);
+      setPhotosError("");
+
+      try {
+        const response = await fetch(
+          `${API_URL.replace(/\/+$/, "")}/api/v1/campaigns/${campaign.campaignId}/milestones/${currentMilestone.id}/evidence`,
+          { signal: controller.signal }
+        );
+
+        const payload = (await response.json()) as {
+          data?: MilestonePhoto[];
+          error?: string;
+        };
+
+        if (!response.ok) {
+          throw new Error(payload.error || "Unable to load milestone photos.");
+        }
+
+        setMilestonePhotos(
+          (payload.data ?? []).filter(
+            (photo) =>
+              photo.mediaType === "photo" &&
+              photo.mimeType?.startsWith("image/")
+          )
+        );
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") return;
+        setPhotosError(
+          err instanceof Error ? err.message : "Unable to load milestone photos."
+        );
+      } finally {
+        if (!controller.signal.aborted) setPhotosLoading(false);
+      }
+    }
+
+    void loadMilestonePhotos();
+    return () => controller.abort();
+  }, [campaign.campaignId, currentMilestone?.id]);
 
   function getVotingReason() {
     if (checking) return "Checking your contribution eligibility...";
@@ -411,6 +472,58 @@ export default function ContributorCampaignActions({
                 <p className="mt-2 break-words text-sm text-slate-600">
                   Evidence: {currentMilestone.evidence}
                 </p>
+              )}
+
+              {currentMilestone.status.toUpperCase() === "SUBMITTED" && (
+                <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4">
+                  <h6 className="text-sm font-semibold text-slate-800">
+                    Milestone evidence photos
+                  </h6>
+
+                  {photosLoading && (
+                    <p className="mt-2 text-sm text-slate-500">
+                      Loading photos...
+                    </p>
+                  )}
+
+                  {photosError && (
+                    <p className="mt-2 text-sm text-red-600">
+                      {photosError}
+                    </p>
+                  )}
+
+                  {milestonePhotos.length > 0 && (
+                    <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+                      {milestonePhotos.map((photo) => (
+                        <a
+                          key={photo.id}
+                          href={photo.reference}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="group overflow-hidden rounded-lg border border-slate-200"
+                        >
+                          <img
+                            src={photo.reference}
+                            alt={photo.fileName || "Milestone evidence photo"}
+                            loading="lazy"
+                            className="h-36 w-full object-cover transition-transform group-hover:scale-[1.03]"
+                          />
+                          {photo.fileName && (
+                            <span className="block truncate px-2 py-1 text-xs text-slate-600">
+                              {photo.fileName}
+                            </span>
+                          )}
+                        </a>
+                      ))}
+                    </div>
+                  )}
+
+                  {!photosLoading && !photosError && milestonePhotos.length === 0 && (
+                    <p className="mt-2 text-sm text-slate-500">
+                      No additional photos were uploaded for this milestone.
+                    </p>
+                  )}
+                </div>
               )}
 
               <div className="mt-4 grid gap-3 sm:grid-cols-2">

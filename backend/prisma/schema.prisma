@@ -249,3 +249,45 @@ model EvidenceRecord {
 
   @@index([milestoneId])
 }
+
+// Stored independently so a campaign cover can be uploaded
+// immediately after on-chain creation, before indexer projection.
+model CampaignCoverImage {
+  id                String   @id @default(cuid())
+  chainId           BigInt
+  contractAddress   String   @db.VarChar(42)
+  onChainCampaignId Decimal  @db.Decimal(78, 0)
+  creatorAddress    String   @db.VarChar(42)
+  objectKey         String   @unique(map: "CampaignCoverImage_objectKey_key") @db.Text
+  reference         String   @db.Text
+  contentHash       String   @db.VarChar(64)
+  fileName          String   @db.Text
+  mimeType          String   @db.VarChar(100)
+  sizeBytes         BigInt
+  createdAt         DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @db.Timestamptz(3)
+
+  @@unique([chainId, contractAddress, onChainCampaignId], map: "CampaignCoverImage_campaign_key")
+  @@index([creatorAddress], map: "CampaignCoverImage_creatorAddress_idx")
+}
+
+// Milestone photos are stored independently of indexer projection.
+model CampaignMilestonePhoto {
+  id                String   @id @default(cuid())
+  chainId           BigInt
+  contractAddress   String   @db.VarChar(42)
+  onChainCampaignId Decimal  @db.Decimal(78, 0)
+  milestoneIndex    Int
+  creatorAddress    String   @db.VarChar(42)
+  objectKey         String   @unique(map: "CampaignMilestonePhoto_objectKey_key") @db.Text
+  reference         String   @db.Text
+  contentHash       String   @db.VarChar(64)
+  fileName          String   @db.Text
+  mimeType          String   @db.VarChar(100)
+  sizeBytes         BigInt
+  createdAt         DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([chainId, contractAddress, onChainCampaignId, milestoneIndex, contentHash], map: "CampaignMilestonePhoto_image_key")
+  @@index([chainId, contractAddress, onChainCampaignId, milestoneIndex], map: "CampaignMilestonePhoto_milestone_idx")
+  @@index([creatorAddress], map: "CampaignMilestonePhoto_creatorAddress_idx")
+}
