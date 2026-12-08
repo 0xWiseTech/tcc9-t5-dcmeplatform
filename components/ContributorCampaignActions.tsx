@@ -1,7 +1,9 @@
+
 "use client";
 
 import { useEffect, useState } from "react";
-import { BrowserProvider, Contract, formatEther } from "ethers";
+import { Contract, formatEther } from "ethers";
+import { getBrowserProvider } from "@/lib/web3";
 
 const CONTRACT_ADDRESS =
   "0x28e59d7A9022C03D6576E354f9Fca333de7b0CD7";
@@ -62,11 +64,7 @@ function formatETH(wei: string) {
 }
 
 async function getWalletContract(walletAddress: string) {
-  if (typeof window === "undefined" || !window.ethereum) {
-    throw new Error("MetaMask is not available.");
-  }
-
-  const provider = new BrowserProvider(window.ethereum);
+  const provider = await getBrowserProvider();
   const network = await provider.getNetwork();
 
   if (network.chainId !== SEPOLIA_CHAIN_ID) {
@@ -78,7 +76,7 @@ async function getWalletContract(walletAddress: string) {
 
   if (signerAddress.toLowerCase() !== walletAddress.toLowerCase()) {
     throw new Error(
-      "Your MetaMask account has changed. Reconnect your wallet."
+      "Your wallet account has changed. Reconnect your wallet."
     );
   }
 
@@ -165,11 +163,7 @@ export default function ContributorCampaignActions({
         setCheckError("");
         setEligibility(null);
 
-        if (!window.ethereum) {
-          throw new Error("MetaMask is not available.");
-        }
-
-        const provider = new BrowserProvider(window.ethereum);
+        const provider = await getBrowserProvider();
         const network = await provider.getNetwork();
 
         if (network.chainId !== SEPOLIA_CHAIN_ID) {

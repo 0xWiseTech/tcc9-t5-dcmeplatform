@@ -32,6 +32,26 @@ export default function AppShell({
     document.documentElement.dataset.theme = initial;
   }, []);
 
+useEffect(() => {
+  function handleThemeChange(event: Event) {
+    const nextTheme = (
+      event as CustomEvent<"light" | "dark">
+    ).detail;
+
+    setTheme(nextTheme);
+    document.documentElement.dataset.theme = nextTheme;
+    localStorage.setItem("fundbridge-theme", nextTheme);
+  }
+
+  window.addEventListener("fundbridge-theme-change", handleThemeChange);
+
+  return () => {
+    window.removeEventListener(
+      "fundbridge-theme-change",
+      handleThemeChange
+    );
+  };
+}, []);
   function toggleTheme() {
     const next = theme === "light" ? "dark" : "light";
 

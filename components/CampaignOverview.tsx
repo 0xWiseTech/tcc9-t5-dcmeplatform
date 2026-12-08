@@ -7,7 +7,8 @@ import CampaignActivity from "./CampaignActivity";
 import { CampaignFailureDetails, RefundStamp, getRefundSummary as getOnChainRefundSummary } from "./CampaignFailureStatus";
 
 import { useEffect, useState } from "react";
-import { BrowserProvider, Contract, parseEther } from "ethers";
+import { Contract, parseEther } from "ethers";
+import { connectWallet } from "@/lib/web3";
 
 
 type Milestone = {
@@ -46,8 +47,6 @@ const API_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
 
 const CONTRACT_ADDRESS =
   "0x28e59d7A9022C03D6576E354f9Fca333de7b0CD7";
-
-const SEPOLIA_CHAIN_ID = 11155111;
 
 const CONTRACT_ABI = [
   "function contribute(uint256 campaignId) external payable"
@@ -206,11 +205,6 @@ function ContributionForm({
     setError("");
     setMessage("");
 
-    if (!window.ethereum) {
-      setError("MetaMask is not installed.");
-      return;
-    }
-
     let amountWei: bigint;
 
     try {
@@ -228,19 +222,8 @@ function ContributionForm({
     try {
       setSubmitting(true);
 
-      const provider = new BrowserProvider(window.ethereum);
-
-      await provider.send("eth_requestAccounts", []);
-
-      const network = await provider.getNetwork();
-
-      if (Number(network.chainId) !== SEPOLIA_CHAIN_ID) {
-        throw new Error(
-          "Please switch MetaMask to the Sepolia test network."
-        );
-      }
-
-      const signer = await provider.getSigner();
+      // Uses the existing injected wallet or MetaMask Connect on mobile.
+      const { signer } = await connectWallet();
 
       const contract = new Contract(
         CONTRACT_ADDRESS,

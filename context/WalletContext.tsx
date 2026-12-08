@@ -7,8 +7,13 @@ import {
   useEffect,
   useState,
 } from "react";
-import { BrowserProvider } from "ethers";
-import { connectWallet } from "@/lib/web3";
+
+import {
+  connectWallet,
+  disconnectWallet,
+  getWalletProvider,
+  type FundBridgeProvider,
+} from "@/lib/web3";
 
 type WalletContextType = {
   address: string;
@@ -17,19 +22,7 @@ type WalletContextType = {
   connecting: boolean;
   error: string;
   connect: () => Promise<void>;
-  disconnect: () => void;
-};
-
-type EthereumProvider = {
-  request: (args: {
-    method: string;
-    params?: unknown[];
-  }) => Promise<unknown>;
-  on: (event: string, listener: (...args: unknown[]) => void) => void;
-  removeListener?: (
-    event: string,
-    listener: (...args: unknown[]) => void
-  ) => void;
+  disconnect: () => Promise<void>;
 };
 
 const WalletContext = createContext<WalletContextType | undefined>(
@@ -47,49 +40,34 @@ export function WalletProvider({
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false);
 
-  const getEthereum = useCallback(() => {
-    return (
-      window as Window & { ethereum?: EthereumProvider }
-    ).ethereum;
-  }, []);
+  const syncWallet = useCallback(async (accounts?: unknown) => {
+    try {
+      const provider = await getWalletProvider();
 
-  const syncWallet = useCallback(
-    async (accounts?: unknown) => {
-      const ethereum = getEthereum();
+      const accountList = Array.isArray(accounts)
+        ? accounts
+        : await provider.request({ method: "eth_accounts" });
 
-      if (!ethereum) {
+      const accountsArray = accountList as string[];
+
+      if (!accountsArray.length) {
         setAddress("");
         setChainId(null);
         return;
       }
 
-      try {
-        const accountList = Array.isArray(accounts)
-          ? accounts
-          : await ethereum.request({ method: "eth_accounts" });
+      const currentChain = await provider.request({
+        method: "eth_chainId",
+      });
 
-        const accountsArray = accountList as string[];
-
-        if (!accountsArray.length) {
-          setAddress("");
-          setChainId(null);
-          return;
-        }
-
-        const currentChain = await ethereum.request({
-          method: "eth_chainId",
-        });
-
-        setAddress(accountsArray[0]);
-        setChainId(Number.parseInt(String(currentChain), 16));
-        setError("");
-      } catch {
-        setAddress("");
-        setChainId(null);
-      }
-    },
-    [getEthereum]
-  );
+      setAddress(accountsArray[0]);
+      setChainId(Number.parseInt(String(currentChain), 16));
+      setError("");
+    } catch {
+      setAddress("");
+      setChainId(null);
+    }
+  }, []);
 
   const connect = useCallback(async () => {
     setConnecting(true);
@@ -112,25 +90,31 @@ export function WalletProvider({
     }
   }, [syncWallet]);
 
-  const disconnect = useCallback(() => {
+  const disconnect = useCallback(async () => {
     localStorage.setItem("fundbridge-wallet-disconnected", "true");
     setAddress("");
     setChainId(null);
     setError("");
+
+    try {
+      await disconnectWallet();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to end the wallet session."
+      );
+    }
   }, []);
 
   useEffect(() => {
-    const ethereum = getEthereum();
-
-    if (!ethereum) {
-      setReady(true);
-      return;
-    }
+    let active = true;
+    let walletProvider: FundBridgeProvider | null = null;
 
     const handleAccountsChanged = (...args: unknown[]) => {
       const accounts = args[0] as string[];
 
-      if (!accounts.length) {
+      if (!accounts || !accounts.length) {
         setAddress("");
         setChainId(null);
         return;
@@ -144,35 +128,49 @@ export function WalletProvider({
       setChainId(Number.parseInt(chain, 16));
     };
 
-    ethereum.on("accountsChanged", handleAccountsChanged);
-    ethereum.on("chainChanged", handleChainChanged);
-
     async function initialize() {
       try {
-        const manuallyDisconnected =
-          localStorage.getItem("fundbridge-wallet-disconnected");
+        walletProvider = await getWalletProvider();
+
+        if (!active) return;
+
+        walletProvider.on?.("accountsChanged", handleAccountsChanged);
+        walletProvider.on?.("chainChanged", handleChainChanged);
+
+        const manuallyDisconnected = localStorage.getItem(
+          "fundbridge-wallet-disconnected"
+        );
 
         if (manuallyDisconnected !== "true") {
           await syncWallet();
         }
+      } catch (err) {
+        if (err instanceof Error) {
+          setError(err.message);
+        }
       } finally {
-        setReady(true);
+        if (active) {
+          setReady(true);
+        }
       }
     }
 
     void initialize();
 
     return () => {
-      ethereum.removeListener?.(
+      active = false;
+
+      walletProvider?.removeListener?.(
         "accountsChanged",
         handleAccountsChanged
       );
-      ethereum.removeListener?.(
+
+      walletProvider?.removeListener?.(
         "chainChanged",
         handleChainChanged
       );
     };
-  }, [getEthereum, syncWallet]);
+  }, [syncWallet]);
 
   return (
     <WalletContext.Provider

@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { BrowserProvider, Contract } from "ethers";
+import { Contract } from "ethers";
+import { getBrowserProvider } from "@/lib/web3";
 import { uploadFundBridgeImages } from "@/lib/mediaUpload";
 
 const CONTRACT_ADDRESS =
@@ -131,11 +132,7 @@ export default function CreatorCampaignActions({
     try {
       setPendingAction(action);
 
-      if (!window.ethereum) {
-        throw new Error("MetaMask is not available.");
-      }
-
-      const provider = new BrowserProvider(window.ethereum);
+      const provider = await getBrowserProvider();
       const network = await provider.getNetwork();
 
       if (network.chainId !== SEPOLIA_CHAIN_ID) {
@@ -266,11 +263,7 @@ export default function CreatorCampaignActions({
       setPhotoError("");
       setPhotoStatus("Connecting wallet...");
 
-      if (!window.ethereum) {
-        throw new Error("MetaMask is not available.");
-      }
-
-      const provider = new BrowserProvider(window.ethereum);
+      const provider = await getBrowserProvider();
       const network = await provider.getNetwork();
 
       if (network.chainId !== SEPOLIA_CHAIN_ID) {

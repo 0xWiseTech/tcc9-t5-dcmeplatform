@@ -33,7 +33,7 @@ function dateAfterDays(days: number) {
 export default function CreateCampaign() {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [goal, setGoal] = useState("");
+  const [goal, setGoal] = useState("0.02");
   const [fundingDeadline, setFundingDeadline] = useState(
     dateAfterDays(7)
   );
@@ -358,7 +358,7 @@ export default function CreateCampaign() {
               step="any"
               value={goal}
               onChange={(e) => setGoal(e.target.value)}
-              placeholder="0.02"
+              placeholder="Enter amount in ETH"
               required
               className="w-full rounded-lg border border-slate-300 px-4 py-3 text-slate-900 outline-none focus:border-blue-500"
             />
