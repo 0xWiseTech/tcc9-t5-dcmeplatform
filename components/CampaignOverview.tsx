@@ -353,14 +353,38 @@ export default function CampaignOverview({
           ? result.data
           : [];
 
-        setCampaigns(
-          creatorAddress
-            ? allCampaigns.filter(
-                (campaign) =>
-                  campaign.creatorAddress.toLowerCase() ===
-                  creatorAddress.toLowerCase()
-              )
-            : allCampaigns
+        const visibleCampaigns = creatorAddress
+          ? allCampaigns.filter(
+              (campaign) =>
+                campaign.creatorAddress.toLowerCase() ===
+                creatorAddress.toLowerCase()
+            )
+          : allCampaigns;
+
+        // Keep successful local contributions until the indexer catches up.
+        setCampaigns((currentCampaigns) =>
+          visibleCampaigns.map((incomingCampaign) => {
+            const previousCampaign = currentCampaigns.find(
+              (item) => item.campaignId === incomingCampaign.campaignId
+            );
+
+            if (!previousCampaign) return incomingCampaign;
+
+            const previousRaised = BigInt(
+              previousCampaign.totalRaisedWei || "0"
+            );
+            const serverRaised = BigInt(
+              incomingCampaign.totalRaisedWei || "0"
+            );
+
+            return {
+              ...incomingCampaign,
+              totalRaisedWei:
+                previousRaised > serverRaised
+                  ? previousCampaign.totalRaisedWei
+                  : incomingCampaign.totalRaisedWei
+            };
+          })
         );
         hasLoadedSuccessfully = true;
         setError("");

@@ -92,6 +92,10 @@ const appErrorHandler: ErrorRequestHandler = (
 
 const appInstance = express();
 
+// Trust Render's single reverse-proxy hop so rate limiting
+// can identify individual visitors correctly.
+appInstance.set("trust proxy", 1);
+
 appInstance.disable("x-powered-by");
 
 // 1. Security headers
