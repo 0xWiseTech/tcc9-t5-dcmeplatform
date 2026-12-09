@@ -320,7 +320,13 @@ export default function CampaignOverview({
   useEffect(() => {
     const controller = new AbortController();
 
+    let requestInFlight = false;
+    let hasLoadedSuccessfully = false;
+
     async function loadCampaigns() {
+      if (requestInFlight || controller.signal.aborted) return;
+      requestInFlight = true;
+
       try {
         if (!API_URL) {
           throw new Error("Frontend API URL is not configured.");
@@ -356,8 +362,10 @@ export default function CampaignOverview({
               )
             : allCampaigns
         );
+        hasLoadedSuccessfully = true;
+        setError("");
       } catch (err) {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && !hasLoadedSuccessfully) {
           setError(
             err instanceof Error
               ? err.message
@@ -365,6 +373,8 @@ export default function CampaignOverview({
           );
         }
       } finally {
+        requestInFlight = false;
+
         if (!controller.signal.aborted) {
           setLoading(false);
         }
@@ -373,7 +383,14 @@ export default function CampaignOverview({
 
     void loadCampaigns();
 
-    return () => controller.abort();
+    const refreshInterval = window.setInterval(() => {
+      void loadCampaigns();
+    }, 20_000);
+
+    return () => {
+      window.clearInterval(refreshInterval);
+      controller.abort();
+    };
   }, [creatorAddress, refreshKey]);
 
   if (loading) {

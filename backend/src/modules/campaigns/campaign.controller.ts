@@ -9,6 +9,8 @@ import {
   listWalletContributions
 } from "./campaign.service.js";
 
+import { requestBlockchainSync } from "../../blockchain/sync-on-demand.js";
+
 function getQueryString(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
@@ -36,6 +38,9 @@ export async function getAllCampaigns(
   }
 
   try {
+    // Trigger background synchronization without delaying the API response.
+    requestBlockchainSync();
+
     const result = await listCampaigns(page, limit);
     return res.status(200).json(result);
   } catch (error) {
